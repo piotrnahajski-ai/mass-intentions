@@ -268,7 +268,10 @@
       if (mode === "public") {
         const avail = ms.filter((m) => bookable(m)).length;
         const inCart = state.cart.some((c) => (massById(c.massId) || {}).date === ds);
-        if (ds < cutoff || !ms.length) {
+        if (ds < cutoff && ms.length) {
+          const nb = ms.filter((m) => activeBookings(m.id).length).length;
+          cells += `<button type="button" class="cal-day past${todayCls}" data-day="${ds}" aria-label="${fmtLong(ds)}: view intentions"><span class="cal-num">${d}</span>${nb ? `<span class="cal-tag tag-cart">${nb}<span class="lg"> intention${nb > 1 ? "s" : ""}</span></span>` : ""}</button>`;
+        } else if (!ms.length) {
           cells += `<div class="cal-day ${ds < cutoff ? "past" : "none"}${todayCls}"><span class="cal-num">${d}</span></div>`;
         } else {
           const tag = avail ? `<span class="cal-tag tag-ok">${avail}<span class="lg"> available</span></span>` : `<span class="cal-tag tag-full">Full<span class="lg">y booked</span></span>`;
@@ -295,7 +298,7 @@
       </div>
       <div class="cal-grid">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((x) => `<div class="cal-dow">${x}</div>`).join("")}${cells}</div>
       ${mode === "public"
-        ? `<div class="legend"><span><span class="cal-tag tag-ok">2 available</span> Masses you can book</span><span><span class="cal-tag tag-full">Fully booked</span> All intentions taken</span><span>Greyed days have no Masses or are closed for booking.</span></div>`
+        ? `<div class="legend"><span><span class="cal-tag tag-ok">2 available</span> Masses you can book</span><span><span class="cal-tag tag-full">Fully booked</span> All intentions taken</span><span>Greyed days are closed for booking — click them to see their intentions.</span></div>`
         : `<div class="legend"><span>Numbers show <b>intentions booked / Masses</b> that day.</span><span><span class="cal-mass booked" style="display:inline">gold</span> = intention booked</span><span>Click a day for full details.</span></div>`}`;
     el.querySelectorAll("[data-cal]").forEach((b) => b.addEventListener("click", () => {
       state.calMonth = new Date(m0.getFullYear(), m0.getMonth() + Number(b.dataset.cal), 1);
@@ -314,8 +317,23 @@
         <div class="steps"><span><b>1</b>Choose a date</span><span><b>2</b>Tell us your intention</span><span><b>3</b>Make your offering</span><span><b>4</b>Receive confirmation by email</span></div>
       </section>
       <section class="panel" aria-label="Calendar of available Masses"><div id="cal"></div></section>
+      ${weekIntentionsHtml()}
       <div class="notice small">The recommended offering is <b>${money(C.recommendedFee)}</b> per Mass. Bookings close ${C.minNoticeDays} day${C.minNoticeDays === 1 ? "" : "s"} before the Mass. If you would prefer to book by phone, please call the Parish Office on ${esc(C.officePhone)}.</div>`;
     renderCalendar($("#cal"), "public", openDayPublic);
+  }
+
+  function weekIntentionsHtml() {
+    const from = todayStr(), to = ymd(addDays(new Date(), 6));
+    const ms = sortMasses(db.masses.filter((m) => m.date >= from && m.date <= to && activeBookings(m.id).length));
+    let rows = "", last = "";
+    for (const m of ms) {
+      if (m.date !== last) { rows += `<tr class="day-row"><td colspan="3">${esc(fmtLong(m.date))}</td></tr>`; last = m.date; }
+      for (const b of activeBookings(m.id)) rows += `<tr><td style="white-space:nowrap">${fmtTime(m.time)}</td><td>${esc(churchName(m.churchId))}</td><td><b>${esc(intentionText(b))}</b></td></tr>`;
+    }
+    return `<section class="panel" aria-label="Mass intentions this week"><h2>Mass intentions this week</h2>
+      <p class="muted small">Please remember these intentions in your prayers. Click any date on the calendar to see the intentions for that day.</p>
+      <div class="table-wrap"><table><thead><tr><th>Time</th><th>Church</th><th>Offered for</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="3" class="muted">No intentions booked for the next seven days.</td></tr>`}</tbody></table></div></section>`;
   }
 
   function openDayPublic(date) {
@@ -325,9 +343,10 @@
       const inCart = state.cart.some((c) => c.massId === m.id);
       return `<div class="mass-item"><div><div class="time">${fmtTime(m.time)}</div>
         <div class="meta">${esc(churchName(m.churchId))}<br>Celebrant: ${esc(priestName(m.priestId))}${m.notes ? `<br><i>${esc(m.notes)}</i>` : ""}</div></div>
-        ${ok ? `<button class="btn gold" data-book="${m.id}">Book this Mass</button>` : `<span class="pill ${inCart ? "gold" : "bad"}">${inCart ? "In your basket" : "Intention already booked"}</span>`}</div>`;
+        ${ok ? `<button class="btn gold" data-book="${m.id}">Book this Mass</button>` : inCart ? `<span class="pill gold">In your basket</span>` : m.date < cutoffDate() && !activeBookings(m.id).length ? `<span class="pill">Closed for booking</span>` : ""}
+        ${activeBookings(m.id).map((b) => `<div class="booking-line"><span>Offered for: <b>${esc(intentionText(b))}</b></span></div>`).join("")}</div>`;
     }).join("");
-    openModal(`<h2 id="modal-title">${fmtLong(date)}</h2><p class="muted">Choose a Mass to be offered for your intention.</p>${items}`);
+    openModal(`<h2 id="modal-title">${fmtLong(date)}</h2><p class="muted">${date < cutoffDate() ? "Intentions for the Masses on this day." : "Choose a Mass to be offered for your intention."}</p>${items}`);
     $$("#modal-body [data-book]").forEach((b) => b.addEventListener("click", () => { state.draft = { massId: b.dataset.book, type: "rip", intention: "" }; stepDetails(); }));
   }
 
@@ -347,7 +366,7 @@
         <select id="f-type">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${state.draft.type === k ? "selected" : ""}>${v.label}</option>`).join("")}</select>
         <label for="f-int">Name of the person or cause for whom the Mass is to be offered</label>
         <input id="f-int" required maxlength="140" value="${esc(state.draft.intention)}" placeholder="e.g. Mary Smith">
-        <div class="hint">This is how the intention will be read out or printed in the newsletter.</div>
+        <div class="hint">This is how the intention will be read out, printed in the newsletter and shown on this website. Your own name and contact details are never shown publicly.</div>
         ${err ? `<div class="error">${esc(err)}</div>` : ""}
         <div class="btn-row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn gold">Continue</button></div>
       </form>`);
