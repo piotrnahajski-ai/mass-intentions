@@ -1,4 +1,3 @@
-[README.md](https://github.com/user-attachments/files/35915774/README.md)
 # Mass Intentions — Parish of St Peter & the Winchester Martyrs
 
 A website for booking Masses for special intentions. It has three kinds of user:
